@@ -1,86 +1,77 @@
-# PayFlow — Payment Processing Backend
+# PayFlow
 
 PayFlow is a payment-processing backend built with Java and Spring Boot. It demonstrates practical backend engineering concepts including payment lifecycle management, idempotency, concurrency control, payment provider integration, webhook verification, caching, rate limiting, asynchronous messaging, and reliable event delivery.
 
-PayFlow integrates with Razorpay Test Mode and uses PostgreSQL, Redis, and Apache Kafka.
+It integrates with Razorpay Test Mode and uses PostgreSQL, Redis, and Apache Kafka.
 
-## Project Highlights
+> **Note:** PayFlow is an educational portfolio project. Razorpay integration uses Test Mode. It is not intended to process real financial transactions.
 
-- RESTful payment APIs with validation and standardized error handling.
-- Payment state machine with controlled status transitions.
+## Features
+
+- RESTful payment APIs with request validation and standardized error handling.
+- Payment lifecycle management with controlled state transitions.
 - PostgreSQL persistence with Flyway database migrations.
 - Idempotent payment creation using the `Idempotency-Key` header.
 - Optimistic and pessimistic locking for concurrency control.
-- Razorpay order creation, reuse, and Checkout signature verification.
+- Razorpay order creation and Checkout signature verification.
 - Razorpay webhook signature verification and duplicate-event handling.
 - Redis-backed payment caching and API rate limiting.
-- Kafka-based asynchronous payment events.
+- Kafka-based asynchronous payment event processing.
 - Transactional Outbox pattern for reliable event publishing.
 - Consumer-side duplicate-event protection using PostgreSQL.
-- Integration testing with Testcontainers.
-- Docker Compose setup for the complete application stack.
+- Automated tests covering important application flows.
+- Docker and Docker Compose support for local development.
 
 ## Technology Stack
 
-| Category | Technology |
+| Area | Technology |
 |---|---|
 | Language | Java 17 |
 | Framework | Spring Boot 4.1.2 |
-| Build tool | Maven |
+| Build | Maven |
 | Database | PostgreSQL |
-| Persistence | Spring Data JPA, Hibernate |
 | Database migrations | Flyway |
 | Cache and rate limiting | Redis |
 | Messaging | Apache Kafka |
 | Payment provider | Razorpay Test Mode |
-| API documentation | SpringDoc OpenAPI |
+| API documentation | SpringDoc / OpenAPI |
 | Testing | JUnit 5, Mockito, Testcontainers |
 | Containerization | Docker, Docker Compose |
 
-The project targets Java 17. The development environment has also been tested using Java 25.
-
 ## Architecture
 
-PayFlow follows a feature-oriented modular monolith architecture. Responsibilities are separated into API, application, domain, and infrastructure packages where appropriate.
+PayFlow follows a feature-oriented modular monolith architecture. Responsibilities are separated into API, application, domain, and infrastructure packages.
 
-The application uses PostgreSQL for transactional persistence, Redis for caching and rate limiting, Razorpay for payment provider integration, and Kafka for asynchronous event delivery.
+PostgreSQL handles transactional persistence, Redis supports caching and rate limiting, Razorpay provides payment-provider integration, and Kafka supports asynchronous event delivery.
 
-### High-Level Architecture
+### High-level architecture
 
 ```mermaid
 flowchart TD
     Client[Client / Checkout]
-    API[REST API Controllers]
+    API[REST API]
     RateLimit[Rate Limiting]
-    PaymentService[Payment Application Services]
-    RazorpayAPI[Razorpay API Controllers]
-    Webhook[Razorpay Webhook]
+    Service[Payment Application Services]
     Provider[Razorpay / Mock Provider]
-
+    Webhook[Razorpay Webhooks]
     DB[(PostgreSQL)]
-    Redis[(Redis Cache)]
+    Redis[(Redis)]
     Outbox[(Transactional Outbox)]
     Publisher[Outbox Publisher]
     Kafka[Apache Kafka]
-    Consumer[Payment Event Consumer]
-    Processed[(Processed Kafka Events)]
+    Consumer[Event Consumer]
 
     Client --> API
     API --> RateLimit
-    RateLimit --> PaymentService
-    PaymentService --> DB
-    PaymentService --> Redis
-    PaymentService --> Provider
-
-    Client --> RazorpayAPI
-    RazorpayAPI --> PaymentService
-    Webhook --> RazorpayAPI
-
-    PaymentService --> Outbox
+    RateLimit --> Service
+    Service --> DB
+    Service --> Redis
+    Service --> Provider
+    Webhook --> Service
+    Service --> Outbox
     Outbox --> Publisher
     Publisher --> Kafka
     Kafka --> Consumer
-    Consumer --> Processed
     Consumer --> DB
 ```
 
@@ -88,7 +79,7 @@ For more detail, see [Architecture Documentation](docs/architecture.md).
 
 ## Payment Lifecycle
 
-The payment state machine supports the following transitions:
+The payment state machine supports controlled transitions:
 
 ```mermaid
 stateDiagram-v2
@@ -98,119 +89,86 @@ stateDiagram-v2
     PROCESSING --> FAILED
 ```
 
-`COMPLETED` and `FAILED` are terminal states under the current transition rules.
-
-Invalid transitions are rejected rather than silently changing payment state.
+`COMPLETED` and `FAILED` are terminal states under the current transition rules. Invalid transitions are rejected rather than silently changing payment state.
 
 ## Key Engineering Concepts
 
 ### Idempotency
 
-Payment creation supports the `Idempotency-Key` request header.
+Payment creation supports the `Idempotency-Key` header to prevent duplicate payment creation when clients retry requests.
 
-The application stores the key and a request fingerprint to identify repeated requests and reject conflicting reuse of the same key.
+The application stores the key and a request fingerprint to identify repeated requests and handle conflicting reuse.
 
 ### Concurrency Control
 
-- Optimistic locking through JPA `@Version`.
-- Pessimistic locking for Razorpay order creation.
-- Database constraints for uniqueness and payment-state integrity.
+The application uses optimistic and pessimistic locking to protect payment operations from concurrent updates.
 
 ### Razorpay Integration
 
-- Razorpay Test Mode order creation.
-- Existing order reuse.
+- Razorpay Test Mode order creation and reuse.
 - Amount and currency validation.
 - HMAC-SHA256 Checkout signature verification.
 - Webhook signature verification using a dedicated webhook secret.
-- Handling of `payment.authorized`, `payment.failed`, and `payment.captured` events.
-- Duplicate webhook event protection.
-
-Checkout signature verification and webhook processing are separate operations. A valid Checkout signature alone does not establish that a payment has been captured.
+- Duplicate webhook event handling.
 
 ### Redis
 
 Redis is used for:
 
-- Payment response caching with a five-minute TTL.
+- Payment caching.
 - Cache eviction after successful database transaction commits.
 - Fixed-window API rate limiting using an atomic Lua script.
 
-Current rate limit: 60 requests per 60-second window.
+The configured rate limit is 60 requests per 60-second window.
 
 ### Kafka and Transactional Outbox
 
-Payment events are first persisted in PostgreSQL as outbox records within the payment transaction.
+Payment events are persisted through a transactional outbox so database changes and event publication intent are committed together.
 
-A scheduled publisher sends pending events to the `payment-events` Kafka topic and marks them as published after Kafka acknowledges them.
+An outbox publisher sends pending events to Kafka. Consumers use PostgreSQL-backed duplicate-event protection to handle repeated deliveries.
 
-The consumer records processed event IDs in PostgreSQL to prevent duplicate processing.
-
-The publishing approach provides at-least-once delivery. Consumer-side idempotency protects against duplicate deliveries.
-
-## API Endpoints
+## API Overview
 
 Base URL: `http://localhost:8080`
 
-| Method | Endpoint | Description |
+| Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/health` | Redis and Kafka health |
+| GET | `/health` | Application health |
 | POST | `/api/payments` | Create a payment |
 | GET | `/api/payments/{paymentId}` | Retrieve a payment |
 | GET | `/api/payments?page=0&size=20` | List payments |
-| PATCH | `/api/payments/{paymentId}/status` | Request a status transition |
-| POST | `/api/payments/{paymentId}/process` | Process using the mock provider |
+| PATCH | `/api/payments/{paymentId}/status` | Update payment status |
+| POST | `/api/payments/{paymentId}/process` | Process a payment |
 | POST | `/api/payments/{paymentId}/razorpay-order` | Create or reuse a Razorpay order |
 | POST | `/api/payments/razorpay/verify` | Verify Checkout signature |
 | POST | `/api/webhooks/razorpay` | Receive Razorpay webhooks |
 
-Detailed request formats, response examples, headers, and status codes are documented in the [API Reference](docs/api-reference.md).
+See the [API Reference](docs/api-reference.md) for request formats, response examples, headers, and status codes.
 
 ## Project Structure
 
-The codebase follows a feature-oriented modular monolith structure:
+The codebase follows a feature-oriented modular monolith structure.
 
 ```text
 payflow/
 ├── docs/
-│   ├── api-reference.md
-│   ├── architecture.md
-│   └── local-development.md
 ├── src/
 │   ├── main/
 │   │   ├── java/com/kartik/payflow/
-│   │   │   ├── common/
-│   │   │   ├── config/
 │   │   │   ├── health/
 │   │   │   ├── messaging/
-│   │   │   │   ├── kafka/
-│   │   │   │   └── outbox/
 │   │   │   ├── payment/
-│   │   │   │   ├── api/
-│   │   │   │   ├── application/
-│   │   │   │   ├── domain/
-│   │   │   │   ├── infrastructure/
-│   │   │   │   └── provider/
 │   │   │   ├── ratelimit/
 │   │   │   └── razorpay/
-│   │   │       ├── api/
-│   │   │       ├── application/
-│   │   │       ├── client/
-│   │   │       ├── config/
-│   │   │       ├── infrastructure/
-│   │   │       └── security/
 │   │   └── resources/
 │   │       ├── db/migration/
 │   │       └── application.properties
 │   └── test/
 │       └── java/com/kartik/payflow/
-│           ├── messaging/
-│           ├── payment/
-│           ├── ratelimit/
-│           └── razorpay/
 ├── Dockerfile
 ├── compose.yaml
 ├── pom.xml
+├── mvnw
 └── README.md
 ```
 
@@ -220,26 +178,35 @@ The easiest way to run PayFlow locally is with Docker Compose.
 
 ### Prerequisites
 
-- Docker Desktop.
+- Docker Desktop or Docker Engine with Docker Compose.
 - Java 17 or later for local builds and tests.
 - Maven Wrapper (`./mvnw`).
 - Razorpay Test Mode credentials for provider integration testing.
 
-### 1. Configure Environment Variables
+### 1. Configure environment variables
 
 Create a `.env` file in the project root:
 
 ```dotenv
 POSTGRES_DB=payflow
 POSTGRES_USER=payflow
-POSTGRES_PASSWORD=YOUR_STRONG_LOCAL_PASSWORD
+POSTGRES_PASSWORD=YOUR_LOCAL_DATABASE_PASSWORD
+
+DB_URL=jdbc:postgresql://postgres:5432/payflow
+DB_USERNAME=payflow
+DB_PASSWORD=YOUR_LOCAL_DATABASE_PASSWORD
+
+RAZORPAY_KEY_ID=YOUR_RAZORPAY_TEST_KEY_ID
+RAZORPAY_KEY_SECRET=YOUR_RAZORPAY_TEST_SECRET
+RAZORPAY_WEBHOOK_SECRET=YOUR_RAZORPAY_TEST_WEBHOOK_SECRET
+
+JWT_SECRET=YOUR_BASE64_ENCODED_SECRET
+PAYFLOW_MOCK_PROVIDER_OUTCOME=SUCCEEDED
 ```
 
-Use a strong local password. Keep `.env` private and never publish credentials.
+Use your own local credentials and Razorpay Test Mode credentials. Keep `.env` private and never commit secrets.
 
-Configure Razorpay Test Mode credentials through the existing Razorpay properties when testing provider integration.
-
-### 2. Build the Application
+### 2. Build the application
 
 From the project root:
 
@@ -247,9 +214,9 @@ From the project root:
 ./mvnw clean package
 ```
 
-This compiles the application, runs tests, and creates the executable JAR used by the Docker image.
+This compiles the application, runs tests, and creates the executable JAR.
 
-### 3. Start the Complete Application
+### 3. Start the complete application
 
 Run:
 
@@ -264,7 +231,7 @@ Docker Compose starts:
 - Redis.
 - Apache Kafka.
 
-### 4. Verify Services
+### 4. Verify services
 
 Check container status:
 
@@ -315,33 +282,22 @@ Build the project:
 ./mvnw clean package
 ```
 
-The test suite includes:
+The tests cover important payment, provider integration, messaging, and application behavior.
 
-- Payment service and state-transition unit tests.
-- Razorpay order and signature verification tests.
-- Webhook processing and signature verification tests.
-- Redis cache and rate-limiter tests.
-- Kafka consumer duplicate-event tests.
-- PostgreSQL integration tests using Testcontainers.
-
-**Latest verified full test result: 57 tests passed, with zero failures, zero errors, and zero skipped tests.**
+**Latest verified test result: 8 tests passed, with zero failures, zero errors, and zero skipped tests.**
 
 ## Database Migrations
 
-Flyway manages the database schema.
-
-The current migration sequence ends at **V8**.
+Flyway manages the database schema. The current migration sequence contains six migrations:
 
 | Migration | Purpose |
 |---|---|
-| V1 | Initial payments table |
-| V2 | Optimistic-locking version |
-| V3 | Payment status constraints |
-| V4 | Payment idempotency |
-| V5 | Razorpay order ID |
-| V6 | Razorpay webhook events |
-| V7 | Transactional Outbox |
-| V8 | Processed Kafka events |
+| V1 | Create users table |
+| V2 | Create payments and payment attempts |
+| V3 | Create Razorpay webhook events |
+| V4 | Create event infrastructure, including transactional outbox and processed Kafka events |
+| V5 | Add payment processing start timestamp |
+| V6 | Create payment event history |
 
 Hibernate is configured to validate the database schema rather than automatically modify it.
 
@@ -360,20 +316,6 @@ Additional documentation:
 - [Architecture Overview](docs/architecture.md)
 - [Local Development Guide](docs/local-development.md)
 
-## Project Status
-
-**Day 6 — Core Payment Processing and Event-Driven Integration: Completed**
-
-Implemented capabilities include payment processing, Razorpay integration, webhook handling, Redis caching and rate limiting, Kafka messaging, and Transactional Outbox publishing.
-
-**Day 7 — Production Readiness and Portfolio Finalization**
-
-- [x] Testcontainers integration and automated testing.
-- [x] Dockerize the application and supporting infrastructure.
-- [x] Review and organize production and test package structures.
-- [ ] Finalize project documentation.
-- [ ] Prepare a technical project walkthrough for interviews.
-
 ## Engineering Notes and Limitations
 
 - Razorpay integration currently uses Test Mode.
@@ -381,12 +323,14 @@ Implemented capabilities include payment processing, Razorpay integration, webho
 - Consumer-side duplicate-event protection uses PostgreSQL.
 - Multi-instance outbox publishing coordination is not yet implemented.
 - Redis and Kafka are required for the complete local health check to report `UP`.
+- External free-tier services may have availability and resource limitations.
 
 ## Security
 
 - Never expose Razorpay Key Secrets or webhook secrets to clients.
-- Keep database credentials and provider secrets out of published documentation.
+- Keep database credentials and provider secrets out of source control.
 - Verify Checkout signatures and webhook signatures on the server.
-- Use the exact raw webhook request body for signature verification.
+- Use the exact raw webhook request body for webhook signature verification.
 - Treat provider webhooks as potentially duplicated and retried.
 - Do not treat client-provided payment status as proof of successful payment capture.
+- Use Razorpay Test Mode credentials for development and demonstrations.
