@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PayFlow | Payments</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <h2>PayFlow</h2>
+        <nav>
+            <a href="/dashboard.html">Dashboard</a>
+            <a href="/payments.html">Payments</a>
+            <a href="/checkout.html">Create Payment</a>
+            <button class="secondary-button" onclick="PayFlow.logout()">Logout</button>
+        </nav>
+    </header>
+
+    <main class="page-container">
+        <h1>Payment History</h1>
+        <p class="subtitle">View and track your payments.</p>
+
+        <section class="panel">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Payment ID</th>
+                            <th>Amount</th>
+                            <th>Status</th>
+                            <th>Created</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="paymentsTable">
+                        <tr><td colspan="5">Loading payments...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <p id="message" class="message"></p>
+
+            <div style="display:flex; gap:12px; align-items:center; margin-top:20px;">
+                <button id="previousButton" class="secondary-button">Previous</button>
+                <span id="pageInfo">Page 1</span>
+                <button id="nextButton" class="secondary-button">Next</button>
+            </div>
+        </section>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script src="/js/payments.js"></script>
+</body>
+</html>

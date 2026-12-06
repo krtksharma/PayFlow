@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PayFlow Checkout</title>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 480px;
+            margin: 40px auto;
+            padding: 20px;
+            color: #222;
+        }
+        input, button {
+            box-sizing: border-box;
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+        }
+        button { cursor: pointer; }
+        #status { margin-top: 16px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<h1>PayFlow Checkout</h1>
+
+<h3>1. Login</h3>
+<input id="email" type="email" placeholder="Email" autocomplete="username">
+<input id="password" type="password" placeholder="Password" autocomplete="current-password">
+<button id="loginButton">Login</button>
+
+<h3>2. Create payment</h3>
+<input id="amount" type="number" min="1" step="0.01" value="10.00" placeholder="Amount in INR">
+<input id="currency" value="INR" maxlength="3" placeholder="Currency">
+<button id="payButton" disabled>Continue to Razorpay</button>
+
+<p id="status">Please log in to continue.</p>
+
+<script src="/js/common.js"></script>
+<script>
+    let accessToken = sessionStorage.getItem("payflowToken");
+
+    const statusElement = document.getElementById("status");
+    const loginButton = document.getElementById("loginButton");
+    const payButton = document.getElementById("payButton");
+
+    function showStatus(message) {
+        statusElement.textContent = message;
+    }
+
+    async function apiRequest(url, options = {}) {
+        const response = await fetch(url, {
+            ...options,
+            headers: {
+                ...(options.headers || {}),
+                ...(accessToken
+                    ? { Authorization: `Bearer ${accessToken}` }
+                    : {})
+            }
+        });
+
+        const responseText = await response.text();
+        let data = {};
+
+        try {
+            data = responseText ? JSON.parse(responseText) : {};
+        } catch {
+            data = { message: responseText };
+        }
+
+        if (!response.ok) {
+            throw new Error(data.detail || data.message || data.error ||
+                `Request failed (${response.status})`);
+        }
+
+        return data;
+    }
+
+    loginButton.addEventListener("click", async () => {
+        loginButton.disabled = true;
+
+        try {
+            const result = await apiRequest("/api/auth/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    email: document.getElementById("email").value.trim(),
+                    password: document.getElementById("password").value
+                })
+            });
+
+            accessToken = result.accessToken;
+            sessionStorage.setItem("payflowToken", accessToken);
+            payButton.disabled = false;
+            showStatus("Login successful. You can now create a payment.");
+        } catch (error) {
+            accessToken = null;
+            payButton.disabled = true;
+            showStatus(`Login failed: ${error.message}`);
+        } finally {
+            loginButton.disabled = false;
+        }
+    });
+
+    if (accessToken) {
+        payButton.disabled = false;
+        showStatus("You are logged in. You can create a payment.");
+    }
+
+    payButton.addEventListener("click", async () => {
+        payButton.disabled = true;
+
+        try {
+            const amount = Number(document.getElementById("amount").value);
+            const currency = document.getElementById("currency").value.trim().toUpperCase();
+
+            if (!Number.isFinite(amount) || amount < 1) {
+                throw new Error("Enter an amount of at least ₹1.00.");
+            }
+
+            if (currency !== "INR") {
+                throw new Error("Razorpay checkout currently supports INR only.");
+            }
+
+            showStatus("Creating payment...");
+
+            const payment = await apiRequest("/api/payments", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ amount, currency })
+            });
+
+            showStatus("Creating Razorpay order...");
+
+            const order = await apiRequest(
+                `/api/payments/${payment.id}/razorpay-order`,
+                { method: "POST" }
+            );
+
+            const options = {
+                key: order.razorpayKeyId,
+                amount: order.amount,
+                currency: order.currency,
+                name: "PayFlow",
+                description: `Payment ${order.paymentId}`,
+                order_id: order.razorpayOrderId,
+
+                handler: async function (response) {
+                    try {
+                        showStatus("Verifying payment signature...");
+
+                        const verification = await apiRequest(
+                            "/api/payments/razorpay/verify",
+                            {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    razorpay_order_id: response.razorpay_order_id,
+                                    razorpay_payment_id: response.razorpay_payment_id,
+                                    razorpay_signature: response.razorpay_signature
+                                })
+                            }
+                        );
+
+                        showStatus(
+                            "Signature verification response:\n" +
+                            JSON.stringify(verification, null, 2)
+                        );
+                    } catch (error) {
+                        showStatus(`Verification failed: ${error.message}`);
+                    }
+                },
+
+                modal: {
+                    ondismiss: function () {
+                        showStatus(
+                            `Checkout closed. Payment ID: ${payment.id}. ` +
+                            "The payment may still be pending."
+                        );
+                    }
+                },
+
+                theme: { color: "#2563eb" }
+            };
+
+            const checkout = new Razorpay(options);
+
+            checkout.on("payment.failed", function (response) {
+                showStatus(
+                    "Payment failed:\n" +
+                    (response.error.description || "Unknown error")
+                );
+            });
+
+            checkout.open();
+
+        } catch (error) {
+            showStatus(`Checkout failed: ${error.message}`);
+        } finally {
+            payButton.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

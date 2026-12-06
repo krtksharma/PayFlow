@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PayFlow | Dashboard</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <h2>PayFlow</h2>
+        <nav>
+            <a href="/dashboard.html">Dashboard</a>
+            <a href="/payments.html">Payments</a>
+            <a href="/checkout.html">Create Payment</a>
+            <button class="secondary-button" onclick="PayFlow.logout()">Logout</button>
+        </nav>
+    </header>
+
+    <main class="page-container">
+        <h1>Dashboard</h1>
+        <p class="subtitle">Your payment activity at a glance.</p>
+
+        <section class="grid">
+            <div class="panel">
+                <h3>Total Payments</h3>
+                <h2 id="totalPayments">—</h2>
+            </div>
+            <div class="panel">
+                <h3>Completed</h3>
+                <h2 id="completedPayments">—</h2>
+            </div>
+            <div class="panel">
+                <h3>Failed</h3>
+                <h2 id="failedPayments">—</h2>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h2>Recent Payments</h2>
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Payment ID</th>
+                            <th>Amount</th>
+                            <th>Status</th>
+                            <th>Created</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recentPayments">
+                        <tr><td colspan="4">Loading payments...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p id="message" class="message"></p>
+            <a class="button-link" href="/payments.html">View All Payments</a>
+            <a class="button-link" href="/checkout.html">Create Payment</a>
+        </section>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script src="/js/dashboard.js"></script>
+</body>
+</html>

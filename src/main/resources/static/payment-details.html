@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PayFlow | Payment Details</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <h2>PayFlow</h2>
+        <nav>
+            <a href="/dashboard.html">Dashboard</a>
+            <a href="/payments.html">Payments</a>
+            <a href="/checkout.html">Create Payment</a>
+            <button class="secondary-button" onclick="PayFlow.logout()">Logout</button>
+        </nav>
+    </header>
+
+    <main class="page-container">
+        <h1>Payment Details</h1>
+        <p><a href="/payments.html">← Back to payments</a></p>
+
+        <section class="panel">
+            <p><strong>Payment ID:</strong> <span id="paymentId">Loading...</span></p>
+            <p><strong>Amount:</strong> <span id="amount">—</span></p>
+            <p><strong>Currency:</strong> <span id="currency">—</span></p>
+            <p><strong>Status:</strong> <span id="status">—</span></p>
+            <p><strong>Created:</strong> <span id="createdAt">—</span></p>
+
+            <button id="razorpayButton" class="primary-button" hidden>
+                Pay with Razorpay
+            </button>
+
+            <button id="processButton" class="secondary-button" hidden>
+                Process Payment (Mock)
+            </button>
+
+            <p id="message" class="message" role="status"></p>
+        </section>
+    </main>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script src="/js/common.js"></script>
+    <script src="/js/payment-details.js"></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PayFlow | Login</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <main class="auth-container">
+        <section class="auth-card">
+            <h1>PayFlow</h1>
+            <p class="subtitle">Simple and secure payment management</p>
+
+            <div class="tabs">
+                <button id="loginTab" class="tab active" type="button">Login</button>
+                <button id="registerTab" class="tab" type="button">Register</button>
+            </div>
+
+            <form id="authForm">
+                <label for="email">Email</label>
+                <input id="email" type="email" required maxlength="320"
+                       placeholder="you@example.com">
+
+                <label for="password">Password</label>
+                <input id="password" type="password" required minlength="8"
+                       maxlength="72" placeholder="At least 8 characters">
+
+                <button id="submitButton" class="primary-button" type="submit">
+                    Login
+                </button>
+            </form>
+
+            <p id="message" class="message" role="status"></p>
+        </section>
+    </main>
+
+    <script src="/js/common.js"></script>
+    <script>
+        const form = document.getElementById("authForm");
+        const loginTab = document.getElementById("loginTab");
+        const registerTab = document.getElementById("registerTab");
+        const submitButton = document.getElementById("submitButton");
+        const message = document.getElementById("message");
+
+        let mode = "login";
+
+        function setMode(nextMode) {
+            mode = nextMode;
+            loginTab.classList.toggle("active", mode === "login");
+            registerTab.classList.toggle("active", mode === "register");
+            submitButton.textContent = mode === "login" ? "Login" : "Create account";
+            message.textContent = "";
+        }
+
+        loginTab.addEventListener("click", () => setMode("login"));
+        registerTab.addEventListener("click", () => setMode("register"));
+
+        form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            submitButton.disabled = true;
+            message.textContent = "Please wait...";
+
+            const payload = {
+                email: document.getElementById("email").value.trim(),
+                password: document.getElementById("password").value
+            };
+
+            try {
+                const endpoint = mode === "login"
+                    ? "/api/auth/login"
+                    : "/api/auth/register";
+
+                const response = await fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.message || data.error || "Authentication failed.");
+                }
+
+                if (mode === "register") {
+                    message.textContent = "Account created. You can now log in.";
+                    setMode("login");
+                } else {
+                    sessionStorage.setItem("payflowToken", data.accessToken);
+                    window.location.href = "/dashboard.html";
+                }
+            } catch (error) {
+                message.textContent = error.message;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
