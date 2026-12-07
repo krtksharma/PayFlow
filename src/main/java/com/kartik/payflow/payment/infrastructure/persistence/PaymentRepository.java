@@ -70,6 +70,12 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
             Pageable pageable
     );
 
+    Page<Payment> findByStatusAndRazorpayOrderIdIsNotNullAndCreatedAtBefore(
+            PaymentStatus status,
+            Instant cutoff,
+            Pageable pageable
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.id = :paymentId")
     Optional<Payment> findByIdForUpdate(

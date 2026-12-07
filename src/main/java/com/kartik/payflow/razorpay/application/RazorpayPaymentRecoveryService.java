@@ -59,32 +59,42 @@ public class RazorpayPaymentRecoveryService {
         int pageNumber = 0;
         Page<Payment> page;
 
-        // Collect candidates before changing any payment statuses.
+        // Reconcile both stale PROCESSING payments and CREATED payments whose
+        // captured webhook may have been missed by the provider/network.
         do {
             page = paymentRepository.findByStatusAndProcessingStartedAtBefore(
                     PaymentStatus.PROCESSING,
                     cutoff,
-                    PageRequest.of(
-                            pageNumber,
-                            BATCH_SIZE,
-                            Sort.by(Sort.Direction.ASC, "processingStartedAt")
-                    )
+                    PageRequest.of(pageNumber, BATCH_SIZE,
+                            Sort.by(Sort.Direction.ASC, "processingStartedAt"))
             );
+            addCandidates(page.getContent(), candidates);
+            pageNumber++;
+        } while (page.hasNext());
 
-            for (Payment payment : page.getContent()) {
-                candidates.add(new PaymentCandidate(
-                        payment.getId(),
-                        payment.getRazorpayOrderId(),
-                        payment.getAmount(),
-                        payment.getCurrency()
-                ));
-            }
-
+        pageNumber = 0;
+        do {
+            page = paymentRepository.findByStatusAndRazorpayOrderIdIsNotNullAndCreatedAtBefore(
+                    PaymentStatus.CREATED,
+                    cutoff,
+                    PageRequest.of(pageNumber, BATCH_SIZE,
+                            Sort.by(Sort.Direction.ASC, "createdAt"))
+            );
+            addCandidates(page.getContent(), candidates);
             pageNumber++;
         } while (page.hasNext());
 
         for (PaymentCandidate candidate : candidates) {
             reconcile(candidate);
+        }
+    }
+
+    private void addCandidates(List<Payment> payments, List<PaymentCandidate> candidates) {
+        for (Payment payment : payments) {
+            candidates.add(new PaymentCandidate(
+                    payment.getId(), payment.getRazorpayOrderId(),
+                    payment.getAmount(), payment.getCurrency()
+            ));
         }
     }
 
@@ -116,18 +126,22 @@ public class RazorpayPaymentRecoveryService {
                             candidate.orderId()
                     );
 
-            boolean capturedPaymentExists = response.items().stream()
+            RazorpayPaymentApiResponse capturedPayment = response.items().stream()
                     .filter(item -> item != null)
-                    .anyMatch(item -> matchesCapturedPayment(
+                    .filter(item -> matchesCapturedPayment(
                             item,
                             candidate,
                             expectedAmount
-                    ));
+                    ))
+                    .filter(item -> item.id() != null && !item.id().isBlank())
+                    .findFirst()
+                    .orElse(null);
 
-            if (capturedPaymentExists) {
+            if (capturedPayment != null) {
                 boolean completed = stateService.markRazorpayPaymentCaptured(
                         candidate.paymentId(),
-                        candidate.orderId()
+                        candidate.orderId(),
+                        capturedPayment.id()
                 );
 
                 if (completed) {

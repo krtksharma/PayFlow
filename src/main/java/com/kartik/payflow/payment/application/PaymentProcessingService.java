@@ -23,17 +23,22 @@ public class PaymentProcessingService {
     }
 
     public PaymentResponse processPayment(UUID userId, UUID paymentId) {
-        Payment payment = stateService.markAsProcessing(userId, paymentId);
+        PaymentProcessingStateService.ProcessingContext context =
+                stateService.markAsProcessing(userId, paymentId);
 
         ProviderPaymentResult result;
 
         try {
-            result = paymentProvider.processPayment(payment);
+            result = paymentProvider.processPayment(context.payment());
         } catch (ProviderException exception) {
-            stateService.markAttemptUnknown(paymentId, exception.getMessage());
+            stateService.markAttemptUnknown(
+                    paymentId, context.attemptId(), exception.getMessage()
+            );
             throw exception;
         }
 
-        return stateService.markProviderResult(userId, paymentId, result);
+        return stateService.markProviderResult(
+                userId, paymentId, context.attemptId(), result
+        );
     }
 }

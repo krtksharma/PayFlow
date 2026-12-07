@@ -76,35 +76,82 @@ class RazorpayPaymentRecoveryServiceTest {
                 any(Instant.class),
                 any(PageRequest.class)
         )).thenReturn(page);
+        lenient().when(paymentRepository.findByStatusAndRazorpayOrderIdIsNotNullAndCreatedAtBefore(
+                eq(PaymentStatus.CREATED),
+                any(Instant.class),
+                any(PageRequest.class)
+        )).thenReturn(Page.empty());
     }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     @Test
-    void shouldCompletePaymentWhenMatchingRazorpayPaymentIsCaptured() {
+    void shouldRecoverPaymentWhenRazorpayConfirmsCapture() {
+        UUID createdPaymentId = UUID.randomUUID();
+        Payment createdPayment = new Payment(
+                createdPaymentId,
+                mock(User.class),
+                new BigDecimal("250.00"),
+                "INR",
+                PaymentStatus.CREATED,
+                Instant.now().minus(Duration.ofMinutes(15))
+        );
+        createdPayment.setRazorpayOrderId("order_created123");
+
+        Page<Payment> createdPage = new PageImpl<>(
+                List.of(createdPayment),
+                PageRequest.of(0, 50),
+                1
+        );
+
+        when(paymentRepository.findByStatusAndRazorpayOrderIdIsNotNullAndCreatedAtBefore(
+                eq(PaymentStatus.CREATED),
+                any(Instant.class),
+                any(PageRequest.class)
+        )).thenReturn(createdPage);
+
         when(razorpayOrderService.fetchOrderPayments("order_test123"))
+                .thenReturn(new RazorpayOrderPaymentsApiResponse(
+                        "collection", 0, List.of()
+                ));
+
+        when(razorpayOrderService.fetchOrderPayments("order_created123"))
                 .thenReturn(new RazorpayOrderPaymentsApiResponse(
                         "collection", 1,
                         List.of(new RazorpayPaymentApiResponse(
-                                "pay_test123", 50000L, "INR",
-                                "captured", "order_test123"
+                                "pay_created123", 25000L, "INR",
+                                "captured", "order_created123"
                         ))
                 ));
 
         when(stateService.markRazorpayPaymentCaptured(
-                paymentId, "order_test123"
+                createdPaymentId, "order_created123", "pay_created123"
         )).thenReturn(true);
 
         recoveryService.recoverStalePayments();
 
         verify(stateService).markRazorpayPaymentCaptured(
-                paymentId, "order_test123"
+                createdPaymentId, "order_created123", "pay_created123"
+        );
+        verify(stateService, never()).markRazorpayPaymentCaptured(
+                paymentId, "order_test123", "pay_created123"
         );
     }
-
-
-
-
-
-
-
 
 }

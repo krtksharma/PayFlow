@@ -37,13 +37,12 @@ public class PaymentProcessingStateService {
     }
 
     @Transactional
-    public Payment markAsProcessing(UUID userId, UUID paymentId) {
+    public ProcessingContext markAsProcessing(UUID userId, UUID paymentId) {
         Payment payment = paymentRepository.findByIdAndUserIdForUpdate(
                 paymentId, userId
         ).orElseThrow(() -> new PaymentNotFoundException(paymentId));
 
         PaymentStatus previousStatus = payment.getStatus();
-
         payment.transitionTo(PaymentStatus.PROCESSING);
 
         int attemptNumber = attemptRepository
@@ -51,9 +50,8 @@ public class PaymentProcessingStateService {
                 .map(attempt -> attempt.getAttemptNumber() + 1)
                 .orElse(1);
 
-        attemptRepository.save(
-                new PaymentAttempt(payment, attemptNumber)
-        );
+        PaymentAttempt attempt = new PaymentAttempt(payment, attemptNumber);
+        attemptRepository.save(attempt);
 
         if (payment.getStatus() != previousStatus) {
             outboxEventService.recordPaymentUpdated(payment);
@@ -66,20 +64,30 @@ public class PaymentProcessingStateService {
             );
         }
 
-        return payment;
+        return new ProcessingContext(payment, attempt.getId());
     }
 
     @Transactional
     public PaymentResponse markProviderResult(
             UUID userId,
             UUID paymentId,
+            UUID attemptId,
             ProviderPaymentResult result
     ) {
         Payment payment = paymentRepository.findByIdAndUserIdForUpdate(
                 paymentId, userId
         ).orElseThrow(() -> new PaymentNotFoundException(paymentId));
 
-        PaymentStatus previousStatus = payment.getStatus();
+        PaymentAttempt attempt = attemptRepository
+                .findByIdAndPaymentId(attemptId, paymentId)
+                .orElse(null);
+
+        // A webhook or another operation may already have resolved this attempt.
+        if (payment.getStatus() != PaymentStatus.PROCESSING
+                || attempt == null
+                || !"PROCESSING".equals(attempt.getStatus())) {
+            return PaymentResponse.from(payment);
+        }
 
         PaymentStatus targetStatus =
                 result.status() == ProviderPaymentStatus.SUCCEEDED
@@ -87,59 +95,86 @@ public class PaymentProcessingStateService {
                         : PaymentStatus.FAILED;
 
         payment.transitionTo(targetStatus);
-
-        PaymentAttempt attempt = findLatestAttempt(paymentId);
         attempt.complete(
                 result.status().name(),
                 result.providerReference(),
                 result.message()
         );
 
-        if (payment.getStatus() != previousStatus) {
-            outboxEventService.recordPaymentUpdated(payment);
+        outboxEventService.recordPaymentUpdated(payment);
 
-            eventPublisher.publishEvent(
-                    new PaymentUpdatedEvent(
-                            payment.getUser().getId(),
-                            payment.getId()
-                    )
-            );
-        }
+        eventPublisher.publishEvent(
+                new PaymentUpdatedEvent(
+                        payment.getUser().getId(),
+                        payment.getId()
+                )
+        );
 
         return PaymentResponse.from(payment);
     }
 
     @Transactional
-    public void markAttemptUnknown(UUID paymentId, String message) {
-        PaymentAttempt attempt = findLatestAttempt(paymentId);
-        attempt.complete("UNKNOWN", null, message);
-    }
+    public void markAttemptUnknown(UUID paymentId, UUID attemptId, String message) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElse(null);
 
-    private PaymentAttempt findLatestAttempt(UUID paymentId) {
-        return attemptRepository
-                .findTopByPaymentIdOrderByAttemptNumberDesc(paymentId)
-                .orElseThrow(() ->
-                        new IllegalStateException(
-                                "Payment attempt not found: " + paymentId
-                        )
-                );
+        if (payment == null || payment.getStatus() != PaymentStatus.PROCESSING) {
+            return;
+        }
+
+        PaymentAttempt attempt = attemptRepository
+                .findByIdAndPaymentId(attemptId, paymentId)
+                .orElse(null);
+
+        if (attempt != null && "PROCESSING".equals(attempt.getStatus())) {
+            attempt.complete("UNKNOWN", null, message);
+        }
     }
 
     @Transactional
     public boolean markRazorpayPaymentCaptured(
             UUID paymentId,
-            String expectedOrderId
+            String expectedOrderId,
+            String providerPaymentId
     ) {
+        if (paymentId == null
+                || expectedOrderId == null || expectedOrderId.isBlank()
+                || providerPaymentId == null || providerPaymentId.isBlank()) {
+            return false;
+        }
+
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElse(null);
 
         if (payment == null
-                || payment.getStatus() != PaymentStatus.PROCESSING
+                || (payment.getStatus() != PaymentStatus.PROCESSING
+                    && payment.getStatus() != PaymentStatus.CREATED)
                 || !expectedOrderId.equals(payment.getRazorpayOrderId())) {
             return false;
         }
 
+        if (payment.getStatus() == PaymentStatus.CREATED) {
+            payment.transitionTo(PaymentStatus.PROCESSING);
+        }
         payment.transitionTo(PaymentStatus.COMPLETED);
+
+        PaymentAttempt attempt = attemptRepository
+                .findByPaymentIdAndProviderReference(paymentId, providerPaymentId)
+                .orElseGet(() -> {
+                    int attemptNumber = attemptRepository
+                            .findTopByPaymentIdOrderByAttemptNumberDesc(paymentId)
+                            .map(existing -> existing.getAttemptNumber() + 1)
+                            .orElse(1);
+                    return new PaymentAttempt(payment, attemptNumber);
+                });
+
+        attempt.complete(
+                "SUCCEEDED",
+                providerPaymentId,
+                "Payment captured by Razorpay"
+        );
+        attemptRepository.save(attempt);
+
         outboxEventService.recordPaymentUpdated(payment);
 
         eventPublisher.publishEvent(
@@ -152,4 +187,6 @@ public class PaymentProcessingStateService {
         return true;
     }
 
+    public record ProcessingContext(Payment payment, UUID attemptId) {
+    }
 }

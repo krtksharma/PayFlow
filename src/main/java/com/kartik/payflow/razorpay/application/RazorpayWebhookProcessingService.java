@@ -6,6 +6,8 @@ import com.kartik.payflow.messaging.outbox.OutboxEventService;
 import com.kartik.payflow.payment.application.event.PaymentUpdatedEvent;
 import com.kartik.payflow.payment.domain.Payment;
 import com.kartik.payflow.payment.domain.PaymentStatus;
+import com.kartik.payflow.payment.domain.PaymentAttempt;
+import com.kartik.payflow.payment.infrastructure.persistence.PaymentAttemptRepository;
 import com.kartik.payflow.payment.infrastructure.persistence.PaymentRepository;
 import com.kartik.payflow.razorpay.infrastructure.persistence.RazorpayWebhookEventRepository;
 import com.kartik.payflow.razorpay.security.RazorpayWebhookSignatureVerificationService;
@@ -18,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Optional;
 
 @Service
 public class RazorpayWebhookProcessingService {
@@ -32,6 +35,7 @@ public class RazorpayWebhookProcessingService {
     private final RazorpayWebhookSignatureVerificationService signatureService;
     private final RazorpayWebhookEventRepository webhookEventRepository;
     private final PaymentRepository paymentRepository;
+    private final PaymentAttemptRepository attemptRepository;
     private final ObjectMapper objectMapper;
     private final OutboxEventService outboxEventService;
     private final Clock clock;
@@ -41,6 +45,7 @@ public class RazorpayWebhookProcessingService {
             RazorpayWebhookSignatureVerificationService signatureService,
             RazorpayWebhookEventRepository webhookEventRepository,
             PaymentRepository paymentRepository,
+            PaymentAttemptRepository attemptRepository,
             ObjectMapper objectMapper,
             OutboxEventService outboxEventService,
             Clock clock,
@@ -49,6 +54,7 @@ public class RazorpayWebhookProcessingService {
         this.signatureService = signatureService;
         this.webhookEventRepository = webhookEventRepository;
         this.paymentRepository = paymentRepository;
+        this.attemptRepository = attemptRepository;
         this.objectMapper = objectMapper;
         this.outboxEventService = outboxEventService;
         this.clock = clock;
@@ -121,7 +127,9 @@ public class RazorpayWebhookProcessingService {
         }
 
         // Successful payment events must contain a Razorpay payment ID.
-        if ((PAYMENT_AUTHORIZED.equals(eventType) || PAYMENT_CAPTURED.equals(eventType))
+        if ((PAYMENT_AUTHORIZED.equals(eventType)
+                || PAYMENT_CAPTURED.equals(eventType)
+                || PAYMENT_FAILED.equals(eventType))
                 && (razorpayPaymentId == null || razorpayPaymentId.isBlank())) {
             markIgnored(eventId);
             return;
@@ -155,7 +163,8 @@ public class RazorpayWebhookProcessingService {
 
         // Validate provider amount and currency before accepting payment events.
         if ((PAYMENT_AUTHORIZED.equals(eventType)
-                || PAYMENT_CAPTURED.equals(eventType))
+                || PAYMENT_CAPTURED.equals(eventType)
+                || PAYMENT_FAILED.equals(eventType))
                 && !matchesPaymentAmountAndCurrency(paymentEntity, payment)) {
             markIgnored(eventId);
             return;
@@ -166,12 +175,10 @@ public class RazorpayWebhookProcessingService {
 
         // 8. Apply only supported and safe state transitions.
         boolean processed = switch (eventType) {
-            case PAYMENT_AUTHORIZED -> handleAuthorized(payment);
-            case PAYMENT_CAPTURED -> handleCaptured(payment);
-
-            // A failed event can represent one failed attempt.
-            // Do not fail the entire order without attempt-level tracking.
-            case PAYMENT_FAILED -> false;
+            case PAYMENT_AUTHORIZED -> handleAuthorized(payment, razorpayPaymentId);
+            case PAYMENT_CAPTURED -> handleCaptured(payment, razorpayPaymentId);
+            case PAYMENT_FAILED -> handleFailed(payment, razorpayPaymentId,
+                    paymentEntity.path("error_description").asText("Razorpay payment attempt failed"));
 
             default -> false;
         };
@@ -218,30 +225,115 @@ public class RazorpayWebhookProcessingService {
         }
     }
 
-    private boolean handleAuthorized(Payment payment) {
+    private boolean handleAuthorized(Payment payment, String providerPaymentId) {
+        if (payment.getStatus() != PaymentStatus.CREATED
+                && payment.getStatus() != PaymentStatus.PROCESSING) {
+            return false;
+        }
+
+        if (!recordAttempt(payment, providerPaymentId, "PROCESSING", null)) {
+            return false;
+        }
 
         if (payment.getStatus() == PaymentStatus.CREATED) {
             payment.transitionTo(PaymentStatus.PROCESSING);
-            return true;
         }
-
-        // Already processing is a harmless repeated state.
-        return payment.getStatus() == PaymentStatus.PROCESSING;
+        return true;
     }
 
-    private boolean handleCaptured(Payment payment) {
+    private boolean handleCaptured(Payment payment, String providerPaymentId) {
+        if (payment.getStatus() == PaymentStatus.COMPLETED) {
+            return attemptRepository
+                    .findByPaymentIdAndProviderReference(payment.getId(), providerPaymentId)
+                    .map(attempt -> "SUCCEEDED".equals(attempt.getStatus()))
+                    .orElse(false);
+        }
+
+        if (payment.getStatus() != PaymentStatus.CREATED
+                && payment.getStatus() != PaymentStatus.PROCESSING) {
+            return false;
+        }
+
+        if (!recordAttempt(payment, providerPaymentId, "SUCCEEDED",
+                "Payment captured by Razorpay")) {
+            return false;
+        }
 
         if (payment.getStatus() == PaymentStatus.CREATED) {
             payment.transitionTo(PaymentStatus.PROCESSING);
         }
 
-        if (payment.getStatus() == PaymentStatus.PROCESSING) {
-            payment.transitionTo(PaymentStatus.COMPLETED);
+        payment.transitionTo(PaymentStatus.COMPLETED);
+        return true;
+    }
+
+    private boolean handleFailed(
+            Payment payment,
+            String providerPaymentId,
+            String reason
+    ) {
+        if (payment.getStatus() != PaymentStatus.CREATED
+                && payment.getStatus() != PaymentStatus.PROCESSING) {
+            return false;
+        }
+
+        boolean wasActiveAttempt = attemptRepository
+                .findByPaymentIdAndProviderReference(payment.getId(), providerPaymentId)
+                .map(attempt -> "PROCESSING".equals(attempt.getStatus()))
+                .orElse(false);
+        if (!recordAttempt(payment, providerPaymentId, "DECLINED", reason)) {
+            return false;
+        }
+
+        // A declined provider attempt is not a failed PayFlow payment. Only
+        // reopen PROCESSING when this exact attempt had been authorized.
+        if (wasActiveAttempt && payment.getStatus() == PaymentStatus.PROCESSING) {
+            payment.returnToCreatedForRetry();
+        }
+        return true;
+    }
+
+    private boolean recordAttempt(
+            Payment payment,
+            String providerPaymentId,
+            String status,
+            String message
+    ) {
+        Optional<PaymentAttempt> existingAttempt = attemptRepository
+                .findByPaymentIdAndProviderReference(payment.getId(), providerPaymentId);
+
+        if (existingAttempt.isPresent()) {
+            PaymentAttempt attempt = existingAttempt.get();
+            String currentStatus = attempt.getStatus();
+
+            // A successful attempt is final: delayed authorization/failure
+            // events must never downgrade it.
+            if ("SUCCEEDED".equals(currentStatus)) {
+                return "SUCCEEDED".equals(status);
+            }
+
+            // A declined attempt cannot become active again. A later captured
+            // event is authoritative and may resolve it to SUCCEEDED.
+            if ("DECLINED".equals(currentStatus)) {
+                if ("PROCESSING".equals(status) || "DECLINED".equals(status)) {
+                    return "DECLINED".equals(status);
+                }
+            }
+
+            attempt.complete(status, providerPaymentId, message);
+            attemptRepository.save(attempt);
             return true;
         }
 
-        // Never reverse a terminal state.
-        return payment.getStatus() == PaymentStatus.COMPLETED;
+        int nextNumber = attemptRepository
+                .findTopByPaymentIdOrderByAttemptNumberDesc(payment.getId())
+                .map(existing -> existing.getAttemptNumber() + 1)
+                .orElse(1);
+
+        PaymentAttempt attempt = new PaymentAttempt(payment, nextNumber);
+        attempt.complete(status, providerPaymentId, message);
+        attemptRepository.save(attempt);
+        return true;
     }
 
     private void markIgnored(String eventId) {

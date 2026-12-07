@@ -59,7 +59,7 @@ public class PaymentAttempt {
         this.status = status;
         this.providerReference = providerReference;
         this.message = message;
-        this.completedAt = Instant.now();
+        this.completedAt = "PROCESSING".equals(status) ? null : Instant.now();
     }
 
     public UUID getId() {

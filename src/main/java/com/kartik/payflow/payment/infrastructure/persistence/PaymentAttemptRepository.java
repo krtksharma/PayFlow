@@ -11,4 +11,8 @@ public interface PaymentAttemptRepository
 
     Optional<PaymentAttempt>
     findTopByPaymentIdOrderByAttemptNumberDesc(UUID paymentId);
+
+    Optional<PaymentAttempt> findByPaymentIdAndProviderReference(UUID paymentId, String providerReference);
+
+    Optional<PaymentAttempt> findByIdAndPaymentId(UUID attemptId, UUID paymentId);
 }

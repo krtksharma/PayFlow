@@ -3,48 +3,65 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>PayFlow Checkout</title>
+    <title>PayFlow | Create Payment</title>
+    <link rel="stylesheet" href="/css/style.css">
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 480px;
-            margin: 40px auto;
-            padding: 20px;
-            color: #222;
-        }
-        input, button {
-            box-sizing: border-box;
-            width: 100%;
-            padding: 12px;
-            margin: 8px 0;
-        }
-        button { cursor: pointer; }
-        #status { margin-top: 16px; white-space: pre-wrap; }
+        .checkout-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+        .checkout-actions button { flex: 1 1 180px; }
+        .checkout-links { display: flex; gap: 18px; flex-wrap: wrap; margin: 16px 0; }
+        #paymentActions[hidden] { display: none; }
     </style>
 </head>
 <body>
-<h1>PayFlow Checkout</h1>
+<header class="topbar">
+    <h2>PayFlow</h2>
+    <nav>
+        <a href="/dashboard.html">Dashboard</a>
+        <a href="/payments.html">Payments</a>
+        <a href="/checkout.html">Create Payment</a>
+        <button class="secondary-button" onclick="PayFlow.logout()">Logout</button>
+    </nav>
+</header>
 
-<h3>1. Login</h3>
-<input id="email" type="email" placeholder="Email" autocomplete="username">
-<input id="password" type="password" placeholder="Password" autocomplete="current-password">
-<button id="loginButton">Login</button>
+<main class="page-container">
+    <h1>Create Payment</h1>
+    <p class="subtitle">Create one payment, then choose Razorpay Test Mode or the mock provider.</p>
 
-<h3>2. Create payment</h3>
-<input id="amount" type="number" min="1" step="0.01" value="10.00" placeholder="Amount in INR">
-<input id="currency" value="INR" maxlength="3" placeholder="Currency">
-<button id="payButton" disabled>Continue to Razorpay</button>
+    <section class="panel">
+        <label for="amount">Amount (INR)</label>
+        <input id="amount" type="number" min="1" step="0.01" value="10.00" placeholder="Amount in INR">
 
-<p id="status">Please log in to continue.</p>
+        <label for="currency">Currency</label>
+        <input id="currency" value="INR" maxlength="3" readonly>
+
+        <button id="createPaymentButton" class="primary-button" disabled>Create Payment</button>
+
+        <div id="paymentActions" hidden>
+            <p><strong>Payment ID:</strong> <span id="paymentId"></span></p>
+            <div class="checkout-actions">
+                <button id="razorpayButton" class="primary-button" type="button">Pay with Razorpay</button>
+                <button id="mockButton" class="secondary-button" type="button">Pay with Mock</button>
+            </div>
+            <div class="checkout-links">
+                <a id="detailsLink" href="#">View payment details</a>
+                <a href="/dashboard.html">Go to dashboard</a>
+            </div>
+        </div>
+        <p id="status" class="message" role="status" aria-live="polite">Please log in to continue.</p>
+    </section>
+</main>
 
 <script src="/js/common.js"></script>
 <script>
     let accessToken = sessionStorage.getItem("payflowToken");
+    let currentPaymentId = null;
 
     const statusElement = document.getElementById("status");
-    const loginButton = document.getElementById("loginButton");
-    const payButton = document.getElementById("payButton");
+    const createButton = document.getElementById("createPaymentButton");
+    const razorpayButton = document.getElementById("razorpayButton");
+    const mockButton = document.getElementById("mockButton");
+    const paymentActions = document.getElementById("paymentActions");
 
     function showStatus(message) {
         statusElement.textContent = message;
@@ -55,90 +72,81 @@
             ...options,
             headers: {
                 ...(options.headers || {}),
-                ...(accessToken
-                    ? { Authorization: `Bearer ${accessToken}` }
-                    : {})
+                ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
             }
         });
-
         const responseText = await response.text();
         let data = {};
-
         try {
             data = responseText ? JSON.parse(responseText) : {};
         } catch {
             data = { message: responseText };
         }
-
         if (!response.ok) {
-            throw new Error(data.detail || data.message || data.error ||
-                `Request failed (${response.status})`);
+            throw new Error(data.detail || data.message || data.error || `Request failed (${response.status})`);
         }
-
         return data;
     }
 
-    loginButton.addEventListener("click", async () => {
-        loginButton.disabled = true;
-
-        try {
-            const result = await apiRequest("/api/auth/login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email: document.getElementById("email").value.trim(),
-                    password: document.getElementById("password").value
-                })
-            });
-
-            accessToken = result.accessToken;
-            sessionStorage.setItem("payflowToken", accessToken);
-            payButton.disabled = false;
-            showStatus("Login successful. You can now create a payment.");
-        } catch (error) {
-            accessToken = null;
-            payButton.disabled = true;
-            showStatus(`Login failed: ${error.message}`);
-        } finally {
-            loginButton.disabled = false;
-        }
-    });
-
-    if (accessToken) {
-        payButton.disabled = false;
-        showStatus("You are logged in. You can create a payment.");
+    function setMethodButtonsDisabled(disabled) {
+        razorpayButton.disabled = disabled;
+        mockButton.disabled = disabled;
     }
 
-    payButton.addEventListener("click", async () => {
-        payButton.disabled = true;
-
+    async function createPayment() {
+        createButton.disabled = true;
+        paymentActions.hidden = true;
         try {
             const amount = Number(document.getElementById("amount").value);
-            const currency = document.getElementById("currency").value.trim().toUpperCase();
-
-            if (!Number.isFinite(amount) || amount < 1) {
-                throw new Error("Enter an amount of at least ₹1.00.");
+            if (!Number.isFinite(amount) || amount < 1 || Math.round(amount * 100) !== amount * 100) {
+                throw new Error("Enter a valid amount of at least ₹1.00 with up to two decimal places.");
             }
-
-            if (currency !== "INR") {
-                throw new Error("Razorpay checkout currently supports INR only.");
-            }
-
             showStatus("Creating payment...");
-
             const payment = await apiRequest("/api/payments", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ amount, currency })
+                body: JSON.stringify({ amount, currency: "INR" })
             });
+            currentPaymentId = payment.id;
+            document.getElementById("paymentId").textContent = payment.id;
+            document.getElementById("detailsLink").href = `/payment-details.html?id=${encodeURIComponent(payment.id)}`;
+            paymentActions.hidden = false;
+            showStatus("Payment created. Choose a payment method below. You can retry Razorpay on this same payment if an attempt is declined.");
+        } catch (error) {
+            showStatus(`Could not create payment: ${error.message}`);
+        } finally {
+            createButton.disabled = false;
+        }
+    }
 
-            showStatus("Creating Razorpay order...");
+    async function payWithMock() {
+        if (!currentPaymentId) return;
+        setMethodButtonsDisabled(true);
+        showStatus("Processing mock payment...");
+        try {
+            const result = await apiRequest(`/api/payments/${encodeURIComponent(currentPaymentId)}/process`, {
+                method: "POST"
+            });
+            showStatus(`Mock payment result: ${result.status}. Open payment details or the dashboard to review it.`);
+        } catch (error) {
+            showStatus(`Mock payment could not be processed: ${error.message}`);
+        } finally {
+            setMethodButtonsDisabled(false);
+        }
+    }
 
-            const order = await apiRequest(
-                `/api/payments/${payment.id}/razorpay-order`,
-                { method: "POST" }
-            );
-
+    async function payWithRazorpay() {
+        if (!currentPaymentId) return;
+        if (typeof window.Razorpay !== "function") {
+            showStatus("Razorpay Checkout could not load. Disable the blocking extension or allow checkout. You can still use Mock payment.");
+            return;
+        }
+        setMethodButtonsDisabled(true);
+        try {
+            showStatus("Creating or reusing Razorpay order...");
+            const order = await apiRequest(`/api/payments/${encodeURIComponent(currentPaymentId)}/razorpay-order`, {
+                method: "POST"
+            });
             const options = {
                 key: order.razorpayKeyId,
                 amount: order.amount,
@@ -146,62 +154,58 @@
                 name: "PayFlow",
                 description: `Payment ${order.paymentId}`,
                 order_id: order.razorpayOrderId,
-
                 handler: async function (response) {
+                    showStatus("Verifying Razorpay checkout signature...");
                     try {
-                        showStatus("Verifying payment signature...");
-
-                        const verification = await apiRequest(
-                            "/api/payments/razorpay/verify",
-                            {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                    razorpay_order_id: response.razorpay_order_id,
-                                    razorpay_payment_id: response.razorpay_payment_id,
-                                    razorpay_signature: response.razorpay_signature
-                                })
-                            }
-                        );
-
-                        showStatus(
-                            "Signature verification response:\n" +
-                            JSON.stringify(verification, null, 2)
-                        );
+                        const verification = await apiRequest("/api/payments/razorpay/verify", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                razorpay_order_id: response.razorpay_order_id,
+                                razorpay_payment_id: response.razorpay_payment_id,
+                                razorpay_signature: response.razorpay_signature
+                            })
+                        });
+                        showStatus(verification.verified
+                            ? "Signature verified. Waiting for Razorpay's captured webhook before marking the payment COMPLETED. Check payment details shortly."
+                            : "Razorpay signature could not be verified.");
                     } catch (error) {
-                        showStatus(`Verification failed: ${error.message}`);
+                        showStatus(`Payment submitted, but signature verification failed: ${error.message}`);
+                    } finally {
+                        setMethodButtonsDisabled(false);
                     }
                 },
-
                 modal: {
                     ondismiss: function () {
-                        showStatus(
-                            `Checkout closed. Payment ID: ${payment.id}. ` +
-                            "The payment may still be pending."
-                        );
+                        showStatus("Razorpay Checkout closed. The payment remains available; you can retry or use Mock payment.");
+                        setMethodButtonsDisabled(false);
                     }
                 },
-
                 theme: { color: "#2563eb" }
             };
-
-            const checkout = new Razorpay(options);
-
+            const checkout = new window.Razorpay(options);
             checkout.on("payment.failed", function (response) {
-                showStatus(
-                    "Payment failed:\n" +
-                    (response.error.description || "Unknown error")
-                );
+                const reason = response.error?.description || "Payment attempt declined.";
+                showStatus(`Razorpay attempt failed: ${reason}. The PayFlow payment remains retryable; try again or use Mock payment.`);
+                setMethodButtonsDisabled(false);
             });
-
             checkout.open();
-
         } catch (error) {
-            showStatus(`Checkout failed: ${error.message}`);
-        } finally {
-            payButton.disabled = false;
+            showStatus(`Razorpay checkout could not start: ${error.message}`);
+            setMethodButtonsDisabled(false);
         }
-    });
+    }
+
+    createButton.addEventListener("click", createPayment);
+    razorpayButton.addEventListener("click", payWithRazorpay);
+    mockButton.addEventListener("click", payWithMock);
+
+    if (accessToken) {
+        createButton.disabled = false;
+        showStatus("You are logged in. Create a payment to choose a payment method.");
+    } else {
+        window.location.replace("/");
+    }
 </script>
 </body>
 </html>

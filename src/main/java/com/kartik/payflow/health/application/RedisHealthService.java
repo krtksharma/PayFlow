@@ -15,7 +15,10 @@ public class RedisHealthService {
 
     public String checkConnection() {
         try (RedisConnection connection = redisConnectionFactory.getConnection()) {
-            return connection.ping();
+            String response = connection.ping();
+            return response != null ? response : "DOWN";
+        } catch (Exception exception) {
+            return "DOWN";
         }
     }
 }

@@ -137,6 +137,17 @@ public class Payment {
         this.requestFingerprint = requestFingerprint;
     }
 
+    /** Reopens a payment only after the provider confirms that its active attempt failed. */
+    public void returnToCreatedForRetry() {
+        if (status != PaymentStatus.PROCESSING) {
+            throw new InvalidPaymentTransitionException(
+                    "Only a processing payment can be reopened for retry"
+            );
+        }
+        this.status = PaymentStatus.CREATED;
+        this.processingStartedAt = null;
+    }
+
     public void transitionTo(PaymentStatus target) {
 
         boolean allowed = switch (status) {

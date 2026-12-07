@@ -5,6 +5,8 @@ import com.kartik.payflow.messaging.outbox.OutboxEventService;
 import com.kartik.payflow.payment.application.event.PaymentUpdatedEvent;
 import com.kartik.payflow.payment.domain.Payment;
 import com.kartik.payflow.payment.domain.PaymentStatus;
+import com.kartik.payflow.payment.domain.PaymentAttempt;
+import com.kartik.payflow.payment.infrastructure.persistence.PaymentAttemptRepository;
 import com.kartik.payflow.payment.infrastructure.persistence.PaymentRepository;
 import com.kartik.payflow.user.domain.User;
 import com.kartik.payflow.razorpay.application.RazorpayWebhookProcessingService;
@@ -31,6 +33,7 @@ class RazorpayWebhookProcessingServiceTest {
     private RazorpayWebhookSignatureVerificationService signatureService;
     private RazorpayWebhookEventRepository webhookEventRepository;
     private PaymentRepository paymentRepository;
+    private PaymentAttemptRepository attemptRepository;
     private OutboxEventService outboxEventService;
     private ApplicationEventPublisher eventPublisher;
     private RazorpayWebhookProcessingService service;
@@ -46,6 +49,7 @@ class RazorpayWebhookProcessingServiceTest {
                 mock(RazorpayWebhookSignatureVerificationService.class);
         webhookEventRepository = mock(RazorpayWebhookEventRepository.class);
         paymentRepository = mock(PaymentRepository.class);
+        attemptRepository = mock(PaymentAttemptRepository.class);
         outboxEventService = mock(OutboxEventService.class);
         eventPublisher = mock(ApplicationEventPublisher.class);
 
@@ -53,6 +57,7 @@ class RazorpayWebhookProcessingServiceTest {
                 signatureService,
                 webhookEventRepository,
                 paymentRepository,
+                attemptRepository,
                 JsonMapper.builder().build(),
                 outboxEventService,
                 clock,
@@ -67,7 +72,7 @@ class RazorpayWebhookProcessingServiceTest {
 
 
     @Test
-    void shouldMovePaymentToCompletedWhenPaymentIsCaptured() {
+    void shouldMarkPaymentCompletedWhenRazorpayConfirmsCapture() {
         String body = """
                 {
                   "event": "payment.captured",
@@ -120,6 +125,51 @@ class RazorpayWebhookProcessingServiceTest {
 
 
 
+
+
+
+
+
+
+
+
+
+
+    @Test
+    void shouldIgnoreDelayedFailureAfterSuccessfulPayment() {
+        String body = """
+                {"event":"payment.failed","payload":{"payment":{"entity":{
+                  "id":"pay_captured_1","order_id":"order_456","amount":50000,
+                  "currency":"INR","error_description":"Delayed failure event"}}}}
+                """;
+
+        Payment payment = createPayment(PaymentStatus.COMPLETED);
+        PaymentAttempt successfulAttempt = new PaymentAttempt(payment, 1);
+        successfulAttempt.complete("SUCCEEDED", "pay_captured_1", "Payment captured");
+
+        when(signatureService.isValidSignature(body, "valid-signature")).thenReturn(true);
+        when(webhookEventRepository.insertIfEventAbsent(
+                any(UUID.class), anyString(), anyString(), anyString(), anyString(),
+                any(Instant.class), any(Instant.class))).thenReturn(1);
+        when(paymentRepository.findByRazorpayOrderId("order_456"))
+                .thenReturn(Optional.of(payment));
+        when(paymentRepository.findByIdForUpdate(payment.getId()))
+                .thenReturn(Optional.of(payment));
+        when(attemptRepository.findByPaymentIdAndProviderReference(
+                payment.getId(), "pay_captured_1"))
+                .thenReturn(Optional.of(successfulAttempt));
+
+        service.processWebhook(body, "valid-signature", "event-delayed-failure");
+
+        assertEquals(PaymentStatus.COMPLETED, payment.getStatus());
+        assertEquals("SUCCEEDED", successfulAttempt.getStatus());
+        assertEquals("pay_captured_1", successfulAttempt.getProviderReference());
+
+        verify(attemptRepository, never()).save(any(PaymentAttempt.class));
+        verify(webhookEventRepository).updateProcessingStatus(
+                eq("event-delayed-failure"), eq("IGNORED"), any(Instant.class));
+        verifyNoInteractions(outboxEventService);
+    }
 
 
 
