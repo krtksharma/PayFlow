@@ -82,6 +82,7 @@ class PayflowPaymentApiIntegrationTest extends PayflowIntegrationTestBase {
 
         assertThat(getResponse.statusCode()).isEqualTo(200);
         assertThat(field(getResponse.body(), "id")).isEqualTo(paymentId);
+        assertThat(getResponse.body()).contains("\"attempts\":[]");
 
         // List payments.
         HttpResponse<String> listResponse = send(
@@ -109,6 +110,7 @@ class PayflowPaymentApiIntegrationTest extends PayflowIntegrationTestBase {
 
         assertThat(finalResponse.statusCode()).isEqualTo(200);
         assertThat(field(finalResponse.body(), "status")).isEqualTo("COMPLETED");
+        assertThat(finalResponse.body()).contains("\"attempts\"");
     }
 
 

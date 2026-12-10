@@ -93,6 +93,7 @@ class PaymentApplicationServiceTest {
 
         paymentService = new PaymentService(
                 paymentRepository,
+                attemptRepository,
                 Clock.fixed(
                         Instant.parse("2026-01-01T10:00:00Z"),
                         ZoneOffset.UTC

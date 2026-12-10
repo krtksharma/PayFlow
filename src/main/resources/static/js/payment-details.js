@@ -3,6 +3,56 @@ const processButton = document.getElementById("processButton");
 const razorpayButton = document.getElementById("razorpayButton");
 const message = document.getElementById("message");
 
+
+function renderPaymentAttempts(attempts) {
+    const container = document.getElementById("attempts");
+    container.replaceChildren();
+
+    if (attempts.length === 0) {
+        const emptyMessage = document.createElement("p");
+        emptyMessage.textContent = "No payment attempts yet.";
+        container.appendChild(emptyMessage);
+        return;
+    }
+
+    attempts.forEach((attempt) => {
+        const card = document.createElement("article");
+        card.className = "payment-attempt";
+
+        const heading = document.createElement("h3");
+        heading.textContent = `Attempt #${attempt.attemptNumber}`;
+
+        const status = document.createElement("p");
+        status.className = `status ${attempt.status}`;
+        status.textContent = `Status: ${attempt.status}`;
+
+        card.append(heading, status);
+
+        const addDetail = (label, value) => {
+            if (!value) return;
+
+            const detail = document.createElement("p");
+            const strong = document.createElement("strong");
+            strong.textContent = `${label}: `;
+            detail.append(strong, document.createTextNode(value));
+            card.appendChild(detail);
+        };
+
+        addDetail("Provider Reference", attempt.providerReference);
+        addDetail("Message", attempt.message);
+        addDetail(
+            "Started",
+            attempt.createdAt ? PayFlow.formatDate(attempt.createdAt) : null
+        );
+        addDetail(
+            "Completed",
+            attempt.completedAt ? PayFlow.formatDate(attempt.completedAt) : null
+        );
+
+        container.appendChild(card);
+    });
+}
+
 async function loadPaymentDetails() {
     if (!paymentId) {
         message.textContent = "Payment ID is missing from the URL.";
@@ -26,6 +76,8 @@ async function loadPaymentDetails() {
 
         document.getElementById("createdAt").textContent =
             PayFlow.formatDate(payment.createdAt);
+
+        renderPaymentAttempts(payment.attempts || []);
 
         const isCreated = payment.status === "CREATED";
         processButton.hidden = !isCreated;

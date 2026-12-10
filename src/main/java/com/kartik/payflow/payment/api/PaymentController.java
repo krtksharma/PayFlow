@@ -3,6 +3,7 @@ package com.kartik.payflow.payment.api;
 import com.kartik.payflow.payment.application.PaymentProcessingService;
 import com.kartik.payflow.payment.api.dto.CreatePaymentRequest;
 import com.kartik.payflow.payment.api.dto.PaymentResponse;
+import com.kartik.payflow.payment.api.dto.PaymentDetailResponse;
 import com.kartik.payflow.payment.application.PaymentService;
 import com.kartik.payflow.payment.api.dto.PageResponse;
 import jakarta.validation.Valid;
@@ -49,7 +50,7 @@ public class PaymentController {
     }
 
     @GetMapping("/{paymentId}")
-    public ResponseEntity<PaymentResponse> getPayment(
+    public ResponseEntity<PaymentDetailResponse> getPayment(
             @PathVariable UUID paymentId,
             Authentication authentication
     ) {

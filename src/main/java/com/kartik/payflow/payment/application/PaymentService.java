@@ -3,11 +3,12 @@ package com.kartik.payflow.payment.application;
 import com.kartik.payflow.messaging.outbox.OutboxEventService;
 import com.kartik.payflow.payment.provider.PaymentProvider;
 import com.kartik.payflow.payment.application.event.PaymentUpdatedEvent;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
 
 import com.kartik.payflow.payment.api.dto.CreatePaymentRequest;
 import com.kartik.payflow.payment.api.dto.PaymentResponse;
+import com.kartik.payflow.payment.api.dto.PaymentDetailResponse;
+import com.kartik.payflow.payment.infrastructure.persistence.PaymentAttemptRepository;
 import com.kartik.payflow.payment.domain.Payment;
 import com.kartik.payflow.payment.domain.PaymentStatus;
 import com.kartik.payflow.payment.application.exception.IdempotencyKeyConflictException;
@@ -37,6 +38,7 @@ public class PaymentService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final PaymentRepository paymentRepository;
+    private final PaymentAttemptRepository attemptRepository;
     private final Clock clock;
     private final PaymentProvider paymentProvider;
     private final ApplicationEventPublisher eventPublisher;
@@ -46,6 +48,7 @@ public class PaymentService {
 
     public PaymentService(
             PaymentRepository paymentRepository,
+            PaymentAttemptRepository attemptRepository,
             Clock clock,
             PaymentProvider paymentProvider,
             ApplicationEventPublisher eventPublisher,
@@ -54,6 +57,7 @@ public class PaymentService {
         ) {
         this.userRepository = userRepository;
         this.paymentRepository = paymentRepository;
+        this.attemptRepository = attemptRepository;
         this.clock = clock;
         this.paymentProvider = paymentProvider;
         this.eventPublisher = eventPublisher;
@@ -129,11 +133,13 @@ public class PaymentService {
         return PaymentResponse.from(savedPayment);
     }
 
-    @Cacheable(cacheNames = "payments", key = "#userId + ':' + #paymentId")
     @Transactional(readOnly = true)
-    public PaymentResponse getPayment(UUID userId, UUID paymentId) {
+    public PaymentDetailResponse getPayment(UUID userId, UUID paymentId) {
         Payment payment = findPaymentOrThrow(userId, paymentId);
-        return PaymentResponse.from(payment);
+        return PaymentDetailResponse.from(
+                payment,
+                attemptRepository.findAllByPaymentIdOrderByAttemptNumberAsc(paymentId)
+        );
     }
 
     @Transactional(readOnly = true)
